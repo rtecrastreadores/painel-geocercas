@@ -104,20 +104,52 @@ def criar_app(
 
     # ---------- veículos ----------
 
-    @app.get("/api/veiculos")
-    async def veiculos(_: str = Depends(usuario_atual)):
+    @app.get("/api/veiculos/busca")
+    async def buscar_veiculos(q: str = "", _: str = Depends(usuario_atual)):
+        """Busca na frota inteira por nome, placa ou IMEI (até 50 resultados)."""
+        termo = q.strip().lower()
+        if len(termo) < 2:
+            return []
         try:
-            dispositivos = await traccar.dispositivos()
-            posicoes = {p["deviceId"]: p for p in await traccar.posicoes()}
+            await monitor.atualizar_catalogo()
         except TraccarErro as e:
             raise HTTPException(502, str(e)) from e
+        achados = []
+        for v in monitor.catalogo.values():
+            if termo in v["nome"].lower() or termo in v["imei"].lower() or termo in v["placa"].lower():
+                achados.append({k: v[k] for k in ("id", "nome", "imei", "placa", "status")})
+                if len(achados) >= 50:
+                    break
+        return achados
+
+    @app.get("/api/veiculos/nomes")
+    async def nomes_veiculos(ids: str, _: str = Depends(usuario_atual)):
+        """Nome e status de veículos pelo id (para mostrar os escolhidos numa geocerca)."""
+        lista = [int(x) for x in ids.split(",") if x.strip().isdigit()][:2000]
+        return [
+            {
+                "id": i,
+                "nome": monitor.nomes.get(i, str(i)),
+                "status": monitor.catalogo.get(i, {}).get("status", "unknown"),
+            }
+            for i in lista
+        ]
+
+    @app.get("/api/veiculos")
+    async def veiculos(ids: str = "", _: str = Depends(usuario_atual)):
+        """Veículos monitorados (em alguma geocerca ou com comando em andamento), mais os `ids` pedidos."""
         with sessoes() as s:
             estados = {e.device_id: e for e in s.scalars(select(EstadoVeiculo))}
             ativos = {c.device_id: c for c in s.scalars(select(Ciclo).where(Ciclo.status == "ativo"))}
             monitorados = {v.device_id for v in s.scalars(select(Vinculo))}
+        extras = {int(x) for x in ids.split(",") if x.strip().isdigit()}
+        try:
+            atual = await monitor.consultar(sorted(monitorados | set(ativos) | extras))
+        except TraccarErro as e:
+            raise HTTPException(502, str(e)) from e
         saida = []
-        for d in dispositivos:
-            p = posicoes.get(d["id"])
+        for item in atual.values():
+            d, p = item["dispositivo"], item["posicao"]
             e = estados.get(d["id"])
             c = ativos.get(d["id"])
             saida.append(
@@ -140,7 +172,10 @@ def criar_app(
 
     @app.post("/api/veiculos/{device_id}/desbloquear")
     async def desbloquear(device_id: int, usuario: str = Depends(usuario_atual)):
-        await monitor.solicitar_desbloqueio(device_id, usuario)
+        try:
+            await monitor.solicitar_desbloqueio(device_id, usuario)
+        except TraccarErro as e:
+            raise HTTPException(502, str(e)) from e
         return {"ok": True}
 
     # ---------- geocercas ----------

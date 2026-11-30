@@ -39,7 +39,9 @@
           <button data-aba="log">Log</button>
         </nav>
         <section id="aba-veiculos">
-          <input id="busca" type="search" placeholder="Buscar veículo">
+          <input id="busca" type="search" placeholder="Buscar na frota: nome, placa ou IMEI">
+          <ul id="lista-busca" class="lista"></ul>
+          <h3 class="titulo-lista">Monitorados pelas geocercas</h3>
           <ul id="lista-veiculos" class="lista"></ul>
         </section>
         <section id="aba-cercas" class="escondido">
@@ -66,7 +68,9 @@
       <h2 id="titulo-cerca">Nova geocerca</h2>
       <label id="campo-nome">Nome <input name="nome" type="text" maxlength="200"></label>
       <p>Veículos que serão bloqueados ao sair desta geocerca:</p>
-      <input id="busca-cerca" type="search" placeholder="Filtrar">
+      <input id="busca-cerca" type="search" placeholder="Buscar veículo: nome, placa ou IMEI">
+      <div id="resultado-cerca" class="escolha resultado"></div>
+      <p id="total-escolhidos" class="sutil"></p>
       <div id="escolha-veiculos" class="escolha"></div>
       <div class="linha fim">
         <button type="button" id="cancelar-cerca">Cancelar</button>

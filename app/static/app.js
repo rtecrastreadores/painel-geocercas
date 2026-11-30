@@ -20,7 +20,7 @@ const NOMES_EVENTO = {
   erro: "Erro",
 };
 
-const estado = { veiculos: [], cercas: [], logs: [], abaAtual: "veiculos", janela: null };
+const estado = { veiculos: [], cercas: [], logs: [], abaAtual: "veiculos", janela: null, extras: new Set(), escolhidos: new Map() };
 
 // ---------- utilidades ----------
 
@@ -198,13 +198,55 @@ function desenharCercas() {
 
 // ---------- listas ----------
 
+function itemBusca(v) {
+  const li = document.createElement("li");
+  li.innerHTML = `
+    <div class="info">
+      <div class="nome">${esc(v.nome)}</div>
+      <div><span class="selo ${esc(v.status)}">${esc(v.status)}</span><span class="sutil">${esc(v.placa || v.imei || "")}</span></div>
+    </div>
+    <button data-acao="mapa">Ver no mapa</button>
+    <button data-acao="desbloquear" class="perigo">Desbloquear</button>`;
+  li.querySelector('[data-acao="mapa"]').addEventListener("click", () => verNoMapa(v.id));
+  li.querySelector('[data-acao="desbloquear"]').addEventListener("click", () => desbloquear(v));
+  return li;
+}
+
+async function verNoMapa(id) {
+  estado.extras.add(id);
+  await atualizar();
+  const m = marcadores.get(id);
+  if (m) {
+    mapa.setView(m.getLatLng(), 16);
+    m.openPopup();
+  } else {
+    alert("Esse veículo não tem posição registrada no Traccar.");
+  }
+}
+
+let buscaTimer = null;
+async function buscarFrota() {
+  const termo = $("#busca").value.trim();
+  const lista = $("#lista-busca");
+  lista.innerHTML = "";
+  if (termo.length < 2) return;
+  lista.innerHTML = '<li class="sutil">Buscando…</li>';
+  try {
+    const achados = await api(`/api/veiculos/busca?q=${encodeURIComponent(termo)}`);
+    lista.innerHTML = achados.length ? "" : '<li class="sutil">Nenhum veículo encontrado.</li>';
+    achados.forEach((v) => lista.appendChild(itemBusca(v)));
+    if (achados.length === 50) lista.insertAdjacentHTML("beforeend", '<li class="sutil">Mostrando os 50 primeiros. Refine a busca.</li>');
+  } catch (e) {
+    lista.innerHTML = `<li class="erro">${esc(e.message)}</li>`;
+  }
+}
+
 function desenharListaVeiculos() {
-  const filtro = $("#busca").value.trim().toLowerCase();
   const lista = $("#lista-veiculos");
   lista.innerHTML = "";
-  const ordenados = [...estado.veiculos].sort((a, b) => (b.monitorado - a.monitorado) || String(a.nome).localeCompare(b.nome));
+  const ordenados = estado.veiculos.filter((v) => v.monitorado || v.ciclo).sort((a, b) => String(a.nome).localeCompare(b.nome));
+  if (!ordenados.length) lista.innerHTML = '<li class="sutil">Nenhum veículo em geocerca ainda.</li>';
   for (const v of ordenados) {
-    if (filtro && !String(v.nome).toLowerCase().includes(filtro) && !String(v.placa).toLowerCase().includes(filtro)) continue;
     const li = document.createElement("li");
     li.innerHTML = `
       <div class="info">
@@ -279,7 +321,10 @@ function atualizarFiltroLog() {
   sel.value = atual;
 }
 
-$("#busca").addEventListener("input", desenharListaVeiculos);
+$("#busca").addEventListener("input", () => {
+  clearTimeout(buscaTimer);
+  buscaTimer = setTimeout(buscarFrota, 350);
+});
 $("#filtro-log").addEventListener("change", carregarLog);
 
 $("#exportar").addEventListener("click", () => {
@@ -314,16 +359,57 @@ function abrirJanelaCerca(janela) {
   $("#campo-nome").classList.toggle("escondido", !janela.nova);
   $("#form-cerca").nome.value = "";
   $("#busca-cerca").value = "";
-  const marcados = new Set(janela.nova ? [] : janela.cerca.device_ids);
-  $("#escolha-veiculos").innerHTML = [...estado.veiculos]
-    .sort((a, b) => String(a.nome).localeCompare(b.nome))
-    .map(
-      (v) => `<label data-nome="${esc(String(v.nome).toLowerCase())}">
-        <input type="checkbox" value="${v.id}" ${marcados.has(v.id) ? "checked" : ""}>
-        ${esc(v.nome)} <span class="selo ${esc(v.status)}">${esc(v.status)}</span></label>`
-    )
-    .join("");
+  $("#resultado-cerca").innerHTML = "";
+  estado.escolhidos = new Map();
+  desenharEscolhidos();
   $("#janela-cerca").classList.remove("escondido");
+  if (!janela.nova && janela.cerca.device_ids.length) {
+    api(`/api/veiculos/nomes?ids=${janela.cerca.device_ids.join(",")}`).then((lista) => {
+      lista.forEach((v) => estado.escolhidos.set(v.id, v));
+      desenharEscolhidos();
+    });
+  }
+}
+
+function desenharEscolhidos() {
+  const caixa = $("#escolha-veiculos");
+  const itens = [...estado.escolhidos.values()].sort((a, b) => String(a.nome).localeCompare(b.nome));
+  $("#total-escolhidos").textContent = `${itens.length} veículo(s) escolhido(s)`;
+  caixa.innerHTML = itens.length ? "" : '<p class="sutil">Busque acima e clique em "Adicionar".</p>';
+  for (const v of itens) {
+    const linha = document.createElement("div");
+    linha.className = "linha";
+    linha.innerHTML = `<span class="espaco">${esc(v.nome)} <span class="selo ${esc(v.status)}">${esc(v.status)}</span></span><button type="button">Remover</button>`;
+    linha.querySelector("button").addEventListener("click", () => {
+      estado.escolhidos.delete(v.id);
+      desenharEscolhidos();
+    });
+    caixa.appendChild(linha);
+  }
+}
+
+let buscaCercaTimer = null;
+async function buscarParaCerca() {
+  const termo = $("#busca-cerca").value.trim();
+  const caixa = $("#resultado-cerca");
+  caixa.innerHTML = "";
+  if (termo.length < 2) return;
+  const achados = await api(`/api/veiculos/busca?q=${encodeURIComponent(termo)}`).catch(() => []);
+  if (!achados.length) caixa.innerHTML = '<p class="sutil">Nenhum veículo encontrado.</p>';
+  for (const v of achados) {
+    const linha = document.createElement("div");
+    linha.className = "linha";
+    const ja = estado.escolhidos.has(v.id);
+    linha.innerHTML = `<span class="espaco">${esc(v.nome)} <span class="selo ${esc(v.status)}">${esc(v.status)}</span></span>
+      <button type="button" ${ja ? "disabled" : ""}>${ja ? "Adicionado" : "Adicionar"}</button>`;
+    linha.querySelector("button").addEventListener("click", (ev) => {
+      estado.escolhidos.set(v.id, v);
+      ev.target.textContent = "Adicionado";
+      ev.target.disabled = true;
+      desenharEscolhidos();
+    });
+    caixa.appendChild(linha);
+  }
 }
 
 function fecharJanelaCerca() {
@@ -332,11 +418,12 @@ function fecharJanelaCerca() {
   $("#janela-cerca").classList.add("escondido");
 }
 
-$("#busca-cerca").addEventListener("input", (ev) => {
-  const f = ev.target.value.trim().toLowerCase();
-  document.querySelectorAll("#escolha-veiculos label").forEach((l) => {
-    l.classList.toggle("escondido", f && !l.dataset.nome.includes(f));
-  });
+$("#busca-cerca").addEventListener("input", () => {
+  clearTimeout(buscaCercaTimer);
+  buscaCercaTimer = setTimeout(buscarParaCerca, 350);
+});
+$("#busca-cerca").addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter") ev.preventDefault(); // Enter na busca não salva a geocerca
 });
 
 $("#cancelar-cerca").addEventListener("click", fecharJanelaCerca);
@@ -344,7 +431,7 @@ $("#cancelar-cerca").addEventListener("click", fecharJanelaCerca);
 $("#form-cerca").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const janela = estado.janela;
-  const device_ids = [...document.querySelectorAll("#escolha-veiculos input:checked")].map((i) => Number(i.value));
+  const device_ids = [...estado.escolhidos.keys()];
   try {
     if (janela.nova) {
       const nome = ev.target.nome.value.trim();
@@ -404,7 +491,7 @@ async function atualizarSaude() {
 }
 
 async function atualizar() {
-  estado.veiculos = await api("/api/veiculos");
+  estado.veiculos = await api(`/api/veiculos?ids=${[...estado.extras].join(",")}`);
   desenharVeiculos();
   desenharListaVeiculos();
   atualizarFiltroLog();

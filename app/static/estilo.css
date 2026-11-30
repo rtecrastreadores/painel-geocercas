@@ -59,3 +59,8 @@ tr.comando_confirmado td { color: #1b6e2a; }
   main { flex-direction: column; }
   aside { width: 100%; height: 50%; border-left: 0; border-top: 1px solid #dde2ea; }
 }
+.titulo-lista { font-size: 13px; margin: 16px 0 0; color: #6b7485; text-transform: uppercase; letter-spacing: .03em; }
+.escolha .linha { margin: 2px 0; }
+.escolha.resultado { max-height: 180px; }
+.escolha.resultado:empty { display: none; }
+#lista-busca li .sutil { margin-left: 4px; }

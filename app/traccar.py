@@ -35,15 +35,34 @@ class Traccar:
             raise TraccarErro(f"GET {caminho}: {r.status_code} {r.text[:200]}")
         return r.json()
 
-    async def dispositivos(self) -> list[dict]:
-        return await self._get("/devices")
+    # O Traccar 4.14 só devolve a frota inteira ao administrador com all=true;
+    # sem isso, vêm apenas os veículos ligados diretamente ao usuário.
 
-    async def posicoes(self) -> list[dict]:
-        """Última posição de cada dispositivo."""
-        return await self._get("/positions")
+    async def catalogo(self) -> list[dict]:
+        """Todos os dispositivos (pode ter dezenas de milhares)."""
+        return await self._get("/devices", all="true")
+
+    async def _por_ids(self, caminho: str, ids: list[int], lote: int = 200) -> list[dict]:
+        saida: list[dict] = []
+        unicos = sorted(set(ids))
+        for i in range(0, len(unicos), lote):
+            parte = unicos[i : i + lote]
+            r = await self._http.get(caminho, params=[("id", str(x)) for x in parte])
+            if r.status_code >= 400:
+                raise TraccarErro(f"GET {caminho}: {r.status_code} {r.text[:200]}")
+            saida.extend(r.json())
+        return saida
+
+    async def dispositivos(self, ids: list[int]) -> list[dict]:
+        """Dispositivos escolhidos, pelo id."""
+        return await self._por_ids("/devices", ids) if ids else []
+
+    async def posicoes(self, position_ids: list[int]) -> list[dict]:
+        """Posições pelo id (o campo positionId de cada dispositivo é a última)."""
+        return await self._por_ids("/positions", position_ids) if position_ids else []
 
     async def cercas(self) -> list[dict]:
-        return await self._get("/geofences")
+        return await self._get("/geofences", all="true")
 
     async def criar_cerca(self, nome: str, area: str) -> dict:
         r = await self._http.post(

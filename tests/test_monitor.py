@@ -26,12 +26,19 @@ class TraccarFalso:
         self.enviados: list[tuple[datetime, int, str]] = []
         self.respostas: list[tuple[datetime, str]] = []
 
-    async def dispositivos(self):
-        return [{"id": CARRO, "name": "ABC-1234", "status": self.status}]
+    def _dispositivo(self):
+        return {"id": CARRO, "name": "ABC-1234", "status": self.status, "positionId": 500}
 
-    async def posicoes(self):
+    async def catalogo(self):
+        return [self._dispositivo()]
+
+    async def dispositivos(self, ids):
+        return [self._dispositivo()] if CARRO in ids else []
+
+    async def posicoes(self, position_ids):
         lat, lon = self.pos
-        return [{"deviceId": CARRO, "latitude": lat, "longitude": lon, "valid": self.valid, "speed": 0}]
+        p = {"id": 500, "deviceId": CARRO, "latitude": lat, "longitude": lon, "valid": self.valid, "speed": 0}
+        return [p] if 500 in position_ids else []
 
     async def cercas(self):
         return [{"id": CERCA_ID, "name": "Pátio", "area": circulo_wkt(-23.55, -46.63, 1000)}]
@@ -243,3 +250,12 @@ def test_posicao_sem_gps_valido_nao_dispara(cenario):
     traccar.valid = False
     tick(monitor)
     assert traccar.enviados == []
+
+
+def test_desbloqueio_de_veiculo_fora_de_qualquer_cerca(cenario):
+    monitor, traccar, relogio, sessoes = cenario
+    with sessoes.begin() as s:
+        s.query(Vinculo).delete()
+    # Sem tick antes: o status vem da consulta feita no próprio desbloqueio.
+    asyncio.run(monitor.solicitar_desbloqueio(CARRO, "op"))
+    assert traccar.enviados[-1][2] == "engineResume"

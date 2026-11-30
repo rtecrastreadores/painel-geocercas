@@ -60,6 +60,9 @@ class Monitor:
         self.status: dict[int, str] = {}
         self.ultimo_tick: datetime | None = None
         self.ultimo_erro: str | None = None
+        self.catalogo: dict[int, dict] = {}
+        self.catalogo_em: datetime | None = None
+        self.ultimos: dict[int, dict] = {}
         self._trava = asyncio.Lock()
 
     # ---------- utilidades ----------
@@ -114,16 +117,54 @@ class Monitor:
                 log.exception("Falha no tick")
             await asyncio.sleep(self.config.intervalo_tick)
 
+    async def atualizar_catalogo(self, forcar: bool = False) -> None:
+        """Lista enxuta da frota inteira, para busca e nomes (renovada a cada minuto)."""
+        agora = self.relogio()
+        if not forcar and self.catalogo_em and agora - self.catalogo_em < timedelta(seconds=60):
+            return
+        frota = await self.traccar.catalogo()
+        self.catalogo = {
+            d["id"]: {
+                "id": d["id"],
+                "nome": d.get("name") or str(d["id"]),
+                "imei": d.get("uniqueId") or "",
+                "placa": d.get("placa") or (d.get("attributes") or {}).get("placa") or "",
+                "status": d.get("status") or "unknown",
+                "positionId": d.get("positionId") or 0,
+            }
+            for d in frota
+        }
+        for i, v in self.catalogo.items():
+            self.nomes.setdefault(i, v["nome"])
+        self.catalogo_em = agora
+
+    async def consultar(self, ids: list[int]) -> dict[int, dict]:
+        """Estado atual de alguns veículos: dispositivo + última posição."""
+        dispositivos = await self.traccar.dispositivos(ids)
+        posicoes = await self.traccar.posicoes([d["positionId"] for d in dispositivos if d.get("positionId")])
+        pos = {p["deviceId"]: p for p in posicoes}
+        saida = {}
+        for d in dispositivos:
+            self.nomes[d["id"]] = d.get("name") or str(d["id"])
+            saida[d["id"]] = {"dispositivo": d, "posicao": pos.get(d["id"])}
+        return saida
+
     async def tick(self) -> None:
         async with self._trava:
-            dispositivos = await self.traccar.dispositivos()
-            posicoes = await self.traccar.posicoes()
+            try:
+                await self.atualizar_catalogo()
+            except TraccarErro as e:
+                log.warning("Catálogo da frota não atualizado: %s", e)
             cercas_traccar = await self.traccar.cercas()
+            with self.sessoes() as s:
+                vigiados = {v.device_id for v in s.scalars(select(Vinculo))}
+                vigiados |= {c.device_id for c in s.scalars(select(Ciclo).where(Ciclo.status == "ativo"))}
+            atual = await self.consultar(sorted(vigiados))
+            self.ultimos = atual
 
-            self.nomes = {d["id"]: d.get("name", str(d["id"])) for d in dispositivos}
             status_antes = self.status
-            self.status = {d["id"]: d.get("status", "unknown") for d in dispositivos}
-            pos_por_device = {p["deviceId"]: p for p in posicoes}
+            self.status = {i: (e["dispositivo"].get("status") or "unknown") for i, e in atual.items()}
+            pos_por_device = {i: e["posicao"] for i, e in atual.items() if e["posicao"]}
 
             with self.sessoes.begin() as s:
                 formas = self._formas_monitoradas(s, cercas_traccar)
@@ -292,6 +333,11 @@ class Monitor:
 
     async def solicitar_desbloqueio(self, device_id: int, usuario: str) -> None:
         async with self._trava:
+            # O veículo pode não estar em cerca nenhuma: consulta o status dele agora.
+            atual = await self.consultar([device_id])
+            if device_id not in atual:
+                raise TraccarErro(f"Veículo {device_id} não encontrado no Traccar")
+            self.status[device_id] = atual[device_id]["dispositivo"].get("status") or "unknown"
             with self.sessoes.begin() as s:
                 ciclo = self._ciclo_ativo(s, device_id)
                 if ciclo is not None:

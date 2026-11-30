@@ -81,12 +81,26 @@ async def sessao(email: str = Form(...), password: str = Form(...)):
     return {"id": 1, "name": "Admin", "email": email, "administrator": True}
 
 
+def _dispositivo(i: int) -> dict:
+    v = VEICULOS[i]
+    return {
+        "id": i,
+        "name": v["name"],
+        "uniqueId": v["uniqueId"],
+        "status": v["status"],
+        "lastUpdate": agora_iso(),
+        "positionId": 1000 + i,
+    }
+
+
 @app.get("/api/devices")
-async def dispositivos():
-    return [
-        {"id": i, "name": v["name"], "uniqueId": v["uniqueId"], "status": v["status"], "lastUpdate": agora_iso()}
-        for i, v in VEICULOS.items()
-    ]
+async def dispositivos(request: Request):
+    ids = [int(x) for x in request.query_params.getlist("id")]
+    if ids:
+        return [_dispositivo(i) for i in ids if i in VEICULOS]
+    if request.query_params.get("all") == "true":
+        return [_dispositivo(i) for i in VEICULOS]
+    return [_dispositivo(1)]  # como no Traccar real: sem all=true, só os ligados ao usuário
 
 
 @app.get("/api/positions")
@@ -95,7 +109,8 @@ async def posicoes(request: Request):
         device_id = int(request.query_params["deviceId"])
         desde = datetime.strptime(request.query_params["from"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
         return [r["posicao"] for r in RESPOSTAS if r["deviceId"] == device_id and r["quando"] >= desde]
-    return [posicao(i) for i in VEICULOS]
+    ids = [int(x) - 1000 for x in request.query_params.getlist("id")]
+    return [{**posicao(i), "id": 1000 + i} for i in ids if i in VEICULOS]
 
 
 @app.get("/api/geofences")
