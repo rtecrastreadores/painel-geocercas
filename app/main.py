@@ -108,12 +108,16 @@ def criar_app(
     async def buscar_veiculos(q: str = "", _: str = Depends(usuario_atual)):
         """Busca na frota inteira por nome, placa ou IMEI (até 50 resultados)."""
         termo = q.strip().lower()
-        if len(termo) < 2:
-            return []
         try:
             await monitor.atualizar_catalogo()
         except TraccarErro as e:
             raise HTTPException(502, str(e)) from e
+        if len(termo) < 2:
+            # Sem busca: os veículos online, em ordem de nome (os 100 primeiros).
+            online = sorted(
+                (v for v in monitor.catalogo.values() if v["status"] == "online"), key=lambda v: v["nome"].lower()
+            )
+            return [{k: v[k] for k in ("id", "nome", "imei", "placa", "status")} for v in online[:100]]
         achados = []
         for v in monitor.catalogo.values():
             if termo in v["nome"].lower() or termo in v["imei"].lower() or termo in v["placa"].lower():
@@ -121,6 +125,16 @@ def criar_app(
                 if len(achados) >= 50:
                     break
         return achados
+
+    @app.get("/api/frota/resumo")
+    async def resumo_frota(_: str = Depends(usuario_atual)):
+        try:
+            await monitor.atualizar_catalogo()
+        except TraccarErro as e:
+            raise HTTPException(502, str(e)) from e
+        total = len(monitor.catalogo)
+        online = sum(1 for v in monitor.catalogo.values() if v["status"] == "online")
+        return {"total": total, "online": online}
 
     @app.get("/api/veiculos/nomes")
     async def nomes_veiculos(ids: str, _: str = Depends(usuario_atual)):

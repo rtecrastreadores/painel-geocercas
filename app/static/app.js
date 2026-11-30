@@ -242,14 +242,19 @@ let buscaTimer = null;
 async function buscarFrota() {
   const termo = $("#busca").value.trim();
   const lista = $("#lista-busca");
-  lista.innerHTML = "";
-  if (termo.length < 2) return;
   lista.innerHTML = '<li class="sutil">Buscando…</li>';
   try {
-    const achados = await api(`/api/veiculos/busca?q=${encodeURIComponent(termo)}`);
+    const achados = await api(`/api/veiculos/busca?q=${encodeURIComponent(termo.length >= 2 ? termo : "")}`);
     lista.innerHTML = achados.length ? "" : '<li class="sutil">Nenhum veículo encontrado.</li>';
+    if (termo.length < 2) {
+      const r = await api("/api/frota/resumo");
+      lista.insertAdjacentHTML(
+        "afterbegin",
+        `<li class="sutil">Frota: ${r.total.toLocaleString("pt-BR")} veículos, ${r.online.toLocaleString("pt-BR")} online. Abaixo, os ${achados.length} primeiros online. Use a busca para achar qualquer um.</li>`
+      );
+    }
     achados.forEach((v) => lista.appendChild(itemBusca(v)));
-    if (achados.length === 50) lista.insertAdjacentHTML("beforeend", '<li class="sutil">Mostrando os 50 primeiros. Refine a busca.</li>');
+    if (termo.length >= 2 && achados.length === 50) lista.insertAdjacentHTML("beforeend", '<li class="sutil">Mostrando os 50 primeiros. Refine a busca.</li>');
   } catch (e) {
     lista.innerHTML = `<li class="erro">${esc(e.message)}</li>`;
   }
@@ -524,6 +529,7 @@ async function iniciar() {
   mapa.invalidateSize();
   await carregarCercas();
   await atualizar();
+  buscarFrota();
   clearInterval(timer);
   timer = setInterval(() => atualizar().catch(console.error), ATUALIZAR_MS);
 }
