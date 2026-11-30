@@ -78,7 +78,7 @@ $("#sair").addEventListener("click", async () => {
 
 // ---------- mapa ----------
 
-const mapa = L.map("mapa").setView([-15.78, -47.93], 4);
+const mapa = L.map("mapa").setView([-7.957, -36.205], 13);
 L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
   maxZoom: 19,
   attribution: "&copy; OpenStreetMap",
