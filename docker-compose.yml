@@ -1,0 +1,21 @@
+# Produção: roda no mesmo servidor do Traccar.
+#   cp .env.example .env   (preencha)
+#   docker compose up -d --build
+services:
+  painel:
+    build: .
+    image: ghcr.io/rtecrastreadores/painel-geocercas:latest
+    container_name: painel-geocercas
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      # Só na máquina local; publique na internet via Nginx com HTTPS.
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - painel-dados:/data
+    extra_hosts:
+      # Permite acessar o Traccar do host como http://host.docker.internal:8082
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  painel-dados:

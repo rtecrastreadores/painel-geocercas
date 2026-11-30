@@ -1,0 +1,20 @@
+# Demonstração sem Traccar real: sobe um Traccar falso com 4 veículos.
+#   docker compose -f docker-compose.demo.yml up --build
+#   abra http://localhost:8000  (login: qualquer e-mail, senha: demo)
+services:
+  traccar-falso:
+    build: .
+    command: ["uvicorn", "demo.traccar_falso:app", "--host", "0.0.0.0", "--port", "8082"]
+    healthcheck:
+      disable: true
+
+  painel:
+    build: .
+    depends_on: [traccar-falso]
+    environment:
+      TRACCAR_URL: http://traccar-falso:8082
+      TRACCAR_USUARIO: admin
+      TRACCAR_SENHA: demo
+      SEGREDO_SESSAO: somente-para-demo
+    ports:
+      - "8000:8000"

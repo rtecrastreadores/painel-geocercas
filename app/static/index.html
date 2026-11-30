@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Painel de Geocercas</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css">
+  <link rel="stylesheet" href="/static/estilo.css">
+</head>
+<body>
+  <!-- Login -->
+  <div id="tela-login" class="sobreposicao escondido">
+    <form id="form-login" class="cartao">
+      <h1>Painel de Geocercas</h1>
+      <p class="sutil">Entre com seu usuário do Traccar</p>
+      <label>E-mail <input name="email" type="text" autocomplete="username" required></label>
+      <label>Senha <input name="senha" type="password" autocomplete="current-password" required></label>
+      <p id="erro-login" class="erro"></p>
+      <button type="submit" class="primario">Entrar</button>
+    </form>
+  </div>
+
+  <div id="app" class="escondido">
+    <header>
+      <strong>Painel de Geocercas</strong>
+      <span id="saude" class="sutil"></span>
+      <span class="espaco"></span>
+      <span id="usuario" class="sutil"></span>
+      <button id="sair">Sair</button>
+    </header>
+    <div id="alertas"></div>
+    <main>
+      <div id="mapa"></div>
+      <aside>
+        <nav>
+          <button data-aba="veiculos" class="ativa">Veículos</button>
+          <button data-aba="cercas">Geocercas</button>
+          <button data-aba="log">Log</button>
+        </nav>
+        <section id="aba-veiculos">
+          <input id="busca" type="search" placeholder="Buscar veículo">
+          <ul id="lista-veiculos" class="lista"></ul>
+        </section>
+        <section id="aba-cercas" class="escondido">
+          <p class="sutil">Desenhe a geocerca no mapa com as ferramentas de polígono ou círculo (canto superior esquerdo).</p>
+          <ul id="lista-cercas" class="lista"></ul>
+        </section>
+        <section id="aba-log" class="escondido">
+          <div class="linha">
+            <select id="filtro-log"><option value="">Todos os veículos</option></select>
+            <button id="exportar">Exportar CSV</button>
+          </div>
+          <table id="tabela-log">
+            <thead><tr><th>Data e hora</th><th>Veículo</th><th>Evento</th><th>Detalhe</th><th>Usuário</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Janela de geocerca (nova ou edição de veículos) -->
+  <div id="janela-cerca" class="sobreposicao escondido">
+    <form id="form-cerca" class="cartao largo">
+      <h2 id="titulo-cerca">Nova geocerca</h2>
+      <label id="campo-nome">Nome <input name="nome" type="text" maxlength="200"></label>
+      <p>Veículos que serão bloqueados ao sair desta geocerca:</p>
+      <input id="busca-cerca" type="search" placeholder="Filtrar">
+      <div id="escolha-veiculos" class="escolha"></div>
+      <div class="linha fim">
+        <button type="button" id="cancelar-cerca">Cancelar</button>
+        <button type="submit" class="primario">Salvar</button>
+      </div>
+    </form>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
