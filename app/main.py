@@ -21,6 +21,9 @@ from .traccar import Traccar, TraccarErro
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
+# Sem isto o httpx registra cada consulta ao Traccar (3 a cada 10 s).
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
 ESTATICOS = Path(__file__).parent / "static"
 
 
