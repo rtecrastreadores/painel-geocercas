@@ -14,6 +14,7 @@ const NOMES_EVENTO = {
   ciclo_cancelado: "Ciclo cancelado",
   ciclo_reiniciado: "Ciclo reiniciado",
   desbloqueio_solicitado: "Desbloqueio manual",
+  bloqueio_solicitado: "Bloqueio manual",
   cerca_criada: "Geocerca criada",
   cerca_alterada: "Geocerca alterada",
   cerca_apagada: "Geocerca apagada",
@@ -167,15 +168,28 @@ function popupVeiculo(v) {
     <strong>${esc(v.nome)}</strong><br>
     ${selosVeiculo(v)}<br>
     <span class="sutil">${v.velocidade_kmh ?? 0} km/h · ${esc(dataHora(v.ultima_atualizacao))}</span><br><br>
-    <button class="perigo">Desbloquear</button>`;
-  div.querySelector("button").addEventListener("click", () => desbloquear(v));
+    ${BOTOES_COMANDO}`;
+  ligarComandos(div, v);
   return div;
 }
 
-async function desbloquear(v) {
-  if (!confirm(`Desbloquear ${v.nome}?\n\nO comando será reenviado a cada 30 s por até 10 min até o rastreador confirmar, mesmo fora da geocerca.`)) return;
+const BOTOES_COMANDO = `<button data-acao="bloquear" class="bloquear">Bloquear</button>
+  <button data-acao="desbloquear" class="perigo">Desbloquear</button>`;
+
+function ligarComandos(el, v) {
+  el.querySelector('[data-acao="bloquear"]').addEventListener("click", () => comandar(v, "bloquear"));
+  el.querySelector('[data-acao="desbloquear"]').addEventListener("click", () => comandar(v, "desbloquear"));
+}
+
+async function comandar(v, acao) {
+  const texto =
+    acao === "bloquear"
+      ? `BLOQUEAR ${v.nome}?\n\nO motor será cortado mesmo com o veículo andando. O comando é reenviado a cada 30 s (só com o veículo online) por até 10 min, até o rastreador confirmar.`
+      : `Desbloquear ${v.nome}?\n\nO comando é reenviado a cada 30 s por até 10 min até o rastreador confirmar, mesmo fora da geocerca.`;
+  if (!confirm(texto)) return;
   try {
-    await api(`/api/veiculos/${v.id}/desbloquear`, { method: "POST" });
+    await api(`/api/veiculos/${v.id}/${acao}`, { method: "POST" });
+    estado.extras.add(v.id);
     await atualizar();
   } catch (e) {
     alert(e.message);
@@ -206,9 +220,9 @@ function itemBusca(v) {
       <div><span class="selo ${esc(v.status)}">${esc(v.status)}</span><span class="sutil">${esc(v.placa || v.imei || "")}</span></div>
     </div>
     <button data-acao="mapa">Ver no mapa</button>
-    <button data-acao="desbloquear" class="perigo">Desbloquear</button>`;
+    ${BOTOES_COMANDO}`;
   li.querySelector('[data-acao="mapa"]').addEventListener("click", () => verNoMapa(v.id));
-  li.querySelector('[data-acao="desbloquear"]').addEventListener("click", () => desbloquear(v));
+  ligarComandos(li, v);
   return li;
 }
 
@@ -253,7 +267,7 @@ function desenharListaVeiculos() {
         <div class="nome">${esc(v.nome)}</div>
         <div>${selosVeiculo(v)}</div>
       </div>
-      <button class="perigo">Desbloquear</button>`;
+      ${BOTOES_COMANDO}`;
     li.querySelector(".nome").addEventListener("click", () => {
       const m = marcadores.get(v.id);
       if (m) {
@@ -261,7 +275,7 @@ function desenharListaVeiculos() {
         m.openPopup();
       }
     });
-    li.querySelector("button").addEventListener("click", () => desbloquear(v));
+    ligarComandos(li, v);
     lista.appendChild(li);
   }
 }
@@ -471,7 +485,7 @@ async function atualizarAlertas() {
     div.className = "alerta";
     div.innerHTML = `<strong>⚠ ${esc(a.veiculo)}</strong>
       <span>${a.tipo === "bloqueio" ? "Bloqueio" : "Desbloqueio"} sem confirmação do rastreador após ${a.tentativas} envio(s) — ${esc(dataHora(a.fim))}.
-      O painel tenta de novo quando o veículo voltar a ficar online.</span>
+      Se o veículo está numa geocerca, o painel tenta de novo quando ele voltar a ficar online; se não, use o botão de novo.</span>
       <span class="espaco"></span><button>Ciente</button>`;
     div.querySelector("button").addEventListener("click", async () => {
       await api(`/api/alertas/${a.id}/visto`, { method: "POST" });

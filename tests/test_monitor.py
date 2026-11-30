@@ -259,3 +259,36 @@ def test_desbloqueio_de_veiculo_fora_de_qualquer_cerca(cenario):
     # Sem tick antes: o status vem da consulta feita no próprio desbloqueio.
     asyncio.run(monitor.solicitar_desbloqueio(CARRO, "op"))
     assert traccar.enviados[-1][2] == "engineResume"
+
+
+def test_bloqueio_manual_a_qualquer_momento(cenario):
+    monitor, traccar, relogio, sessoes = cenario
+    tick(monitor)  # dentro da cerca
+    asyncio.run(monitor.solicitar_bloqueio(CARRO, "op"))
+    assert bloqueios(traccar) and len(bloqueios(traccar)) == 1
+    relogio.avancar(30)
+    tick(monitor)
+    assert len(bloqueios(traccar)) == 2  # reenvia a cada 30 s
+    assert "bloqueio_solicitado" in tipos_log(sessoes)
+
+
+def test_bloqueio_manual_nao_e_cancelado_ao_entrar_na_cerca(cenario):
+    monitor, traccar, relogio, sessoes = cenario
+    traccar.pos = FORA
+    tick(monitor)
+    asyncio.run(monitor.solicitar_bloqueio(CARRO, "op"))
+    traccar.pos = DENTRO
+    relogio.avancar(30)
+    tick(monitor)
+    assert ciclos(sessoes)[-1].status == "ativo"
+    assert len(bloqueios(traccar)) == 2
+
+
+def test_bloqueio_manual_cancela_desbloqueio_pendente(cenario):
+    monitor, traccar, relogio, sessoes = cenario
+    tick(monitor)
+    asyncio.run(monitor.solicitar_desbloqueio(CARRO, "op"))
+    asyncio.run(monitor.solicitar_bloqueio(CARRO, "op"))
+    desbloqueio, bloqueio = ciclos(sessoes)
+    assert desbloqueio.status == "cancelado"
+    assert bloqueio.tipo == "bloqueio" and bloqueio.status == "ativo"

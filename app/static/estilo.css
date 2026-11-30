@@ -64,3 +64,6 @@ tr.comando_confirmado td { color: #1b6e2a; }
 .escolha.resultado { max-height: 180px; }
 .escolha.resultado:empty { display: none; }
 #lista-busca li .sutil { margin-left: 4px; }
+button.bloquear { background: #c62828; border-color: #c62828; color: #fff; }
+button.bloquear:hover { background: #a91f1f; }
+.lista li button { white-space: nowrap; }

@@ -170,6 +170,14 @@ def criar_app(
             )
         return saida
 
+    @app.post("/api/veiculos/{device_id}/bloquear")
+    async def bloquear(device_id: int, usuario: str = Depends(usuario_atual)):
+        try:
+            await monitor.solicitar_bloqueio(device_id, usuario)
+        except TraccarErro as e:
+            raise HTTPException(502, str(e)) from e
+        return {"ok": True}
+
     @app.post("/api/veiculos/{device_id}/desbloquear")
     async def desbloquear(device_id: int, usuario: str = Depends(usuario_atual)):
         try:

@@ -217,7 +217,8 @@ class Monitor:
             self._log(s, "entrada_cerca", f"Voltou para a geocerca em {coords}", device_id)
             estado.desbloqueio_manual = False
             ciclo = self._ciclo_ativo(s, device_id)
-            if ciclo is not None and ciclo.tipo == "bloqueio":
+            # Só o bloqueio automático é cancelado; o pedido pelo operador continua valendo.
+            if ciclo is not None and ciclo.tipo == "bloqueio" and ciclo.solicitado_por == "automatico":
                 ciclo.status = "cancelado"
                 ciclo.fim = self.relogio()
                 self._log(s, "ciclo_cancelado", "Bloqueio cancelado: voltou para a cerca", device_id)
@@ -332,6 +333,17 @@ class Monitor:
     # ---------- ações do operador ----------
 
     async def solicitar_desbloqueio(self, device_id: int, usuario: str) -> None:
+        await self.solicitar_comando(device_id, "desbloqueio", usuario)
+
+    async def solicitar_bloqueio(self, device_id: int, usuario: str) -> None:
+        await self.solicitar_comando(device_id, "bloqueio", usuario)
+
+    async def solicitar_comando(self, device_id: int, tipo: str, usuario: str) -> None:
+        """Bloqueio ou desbloqueio pedido pelo operador, para qualquer veículo, a qualquer momento.
+
+        Cancela o comando em andamento e abre um ciclo novo com as mesmas regras
+        (30 s entre envios, só online, até 10 min ou até o rastreador confirmar).
+        """
         async with self._trava:
             # O veículo pode não estar em cerca nenhuma: consulta o status dele agora.
             atual = await self.consultar([device_id])
@@ -346,12 +358,14 @@ class Monitor:
                     self._log(
                         s,
                         "ciclo_cancelado",
-                        f"{ciclo.tipo.capitalize()} cancelado pelo desbloqueio manual",
+                        f"{ciclo.tipo.capitalize()} cancelado: operador pediu {tipo}",
                         device_id,
                         usuario,
                     )
                 estado = self._estado(s, device_id)
-                estado.desbloqueio_manual = True
-                self._abrir_ciclo(s, device_id, "desbloqueio", usuario)
-                self._log(s, "desbloqueio_solicitado", "Desbloqueio solicitado pelo operador", device_id, usuario)
+                # Desbloqueio manual impede novo bloqueio automático até o veículo
+                # voltar para a cerca; bloqueio manual desfaz essa trava.
+                estado.desbloqueio_manual = tipo == "desbloqueio"
+                self._abrir_ciclo(s, device_id, tipo, usuario)
+                self._log(s, f"{tipo}_solicitado", f"{tipo.capitalize()} solicitado pelo operador", device_id, usuario)
             await self._processar_ciclos(somente_device=device_id)
