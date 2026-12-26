@@ -11,10 +11,17 @@ Regras:
 - Desbloqueio pedido pelo operador sempre vale: cancela o bloqueio em
   andamento, envia o desbloqueio com as mesmas regras de tentativa e impede
   novo bloqueio até o veículo voltar para dentro e sair de novo.
+- Regra de ignição (opcional, por veículo): a ignição ligou → conta N segundos
+  e abre um ciclo de bloqueio. Vale o momento em que ligou: desligar não
+  cancela a contagem; o desbloqueio pelo operador cancela. O painel não olha a
+  velocidade: quem segura o corte em movimento é o rastreador.
+- Se o rastreador recusa o bloqueio (em movimento ou sem GPS), o ciclo continua
+  e o comando é reenviado até ele aceitar.
 """
 
 import asyncio
 import logging
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
@@ -23,10 +30,16 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from .config import Config
 from .geo import Forma, contem, ler_area
-from .models import Cerca, Ciclo, EstadoVeiculo, Log, Vinculo
+from .models import Cerca, Ciclo, EstadoVeiculo, Log, RegraIgnicao, Vinculo
 from .traccar import Traccar, TraccarErro
 
 log = logging.getLogger("monitor")
+
+# Acionamento mais antigo que isto (rastreador ficou sem sinal) não dispara mais.
+VALIDADE_IGNICAO = timedelta(minutes=10)
+
+# Respostas do GT06/J16 que significam "não cortei": em movimento ou sem GPS.
+RECUSA = re.compile(r"speed limit|over ?speed|speed (is )?(too|over)|unvalued|tracking is off|fail", re.IGNORECASE)
 
 
 def agora_utc() -> datetime:
@@ -42,6 +55,18 @@ def posicao_confiavel(p: dict) -> bool:
     if lat is None or lon is None:
         return False
     return not (abs(lat) < 1e-6 and abs(lon) < 1e-6)
+
+
+def momento_evento(evento: dict) -> datetime | None:
+    """Hora do evento em UTC sem fuso (o nome do campo muda conforme a versão do Traccar)."""
+    texto = evento.get("eventTime") or evento.get("serverTime")
+    if not texto:
+        return None
+    try:
+        # O Traccar 4.x usa +0000; o fromisoformat do Python 3.12 aceita.
+        return datetime.fromisoformat(texto).astimezone(UTC).replace(tzinfo=None)
+    except ValueError:
+        return None
 
 
 class Monitor:
@@ -63,6 +88,8 @@ class Monitor:
         self.catalogo: dict[int, dict] = {}
         self.catalogo_em: datetime | None = None
         self.ultimos: dict[int, dict] = {}
+        # Última recusa de cada ciclo: (quantidade de respostas, quando).
+        self._recusas: dict[int, tuple[int, datetime]] = {}
         self._trava = asyncio.Lock()
 
     # ---------- utilidades ----------
@@ -158,6 +185,8 @@ class Monitor:
             cercas_traccar = await self.traccar.cercas()
             with self.sessoes() as s:
                 vigiados = {v.device_id for v in s.scalars(select(Vinculo))}
+                com_regra = set(s.scalars(select(RegraIgnicao.device_id)))
+                vigiados |= com_regra
                 vigiados |= {c.device_id for c in s.scalars(select(Ciclo).where(Ciclo.status == "ativo"))}
             atual = await self.consultar(sorted(vigiados))
             self.ultimos = atual
@@ -177,8 +206,55 @@ class Monitor:
                     self._atualizar_posicao(s, device_id, suas_formas, pos_por_device.get(device_id))
                     self._talvez_reiniciar(s, device_id, status_antes.get(device_id))
 
+            for device_id in sorted(com_regra):
+                await self._verificar_ignicao(device_id, pos_por_device.get(device_id))
             await self._processar_ciclos()
             self.ultimo_tick = self.relogio()
+
+    async def _verificar_ignicao(self, device_id: int, pos: dict | None) -> None:
+        agora = self.relogio()
+        try:
+            eventos = await self.traccar.ignicoes_ligadas(device_id, (agora - VALIDADE_IGNICAO).replace(tzinfo=UTC))
+        except TraccarErro as e:
+            # Sem os eventos ainda dá para ver a ignição na última posição.
+            log.warning("Eventos de ignição não lidos: %s", e)
+            eventos = None
+
+        with self.sessoes.begin() as s:
+            regra = s.get(RegraIgnicao, device_id)
+            if regra is None:
+                return
+            ligou_em: datetime | None = None
+
+            if eventos is not None:
+                primeira = regra.ultimo_evento is None
+                novos = [e for e in eventos if e["id"] > (regra.ultimo_evento or 0)]
+                regra.ultimo_evento = max([regra.ultimo_evento or 0, *(e["id"] for e in eventos)])
+                if novos and not primeira:
+                    ligou_em = min((momento_evento(e) or agora) for e in novos)
+
+            ignicao = ((pos or {}).get("attributes") or {}).get("ignition")
+            if ignicao is not None:
+                if ignicao and regra.ignicao is False and ligou_em is None:
+                    ligou_em = agora
+                regra.ignicao = bool(ignicao)
+
+            if ligou_em is not None and regra.disparo_em is None:
+                ligou_em = min(ligou_em, agora)
+                regra.disparo_em = ligou_em + timedelta(seconds=regra.atraso_s)
+                self._log(s, "ignicao_ligada", f"Ignição ligada: bloqueio em {regra.atraso_s} s", device_id)
+
+            if regra.disparo_em is None or agora < regra.disparo_em:
+                return
+            regra.disparo_em = None
+            ciclo = self._ciclo_ativo(s, device_id)
+            if ciclo is not None and ciclo.tipo == "desbloqueio":
+                ciclo.status = "cancelado"
+                ciclo.fim = agora
+                self._log(s, "ciclo_cancelado", "Desbloqueio pendente cancelado: ignição ligada", device_id)
+                ciclo = None
+            if ciclo is None:
+                self._abrir_ciclo(s, device_id, "bloqueio", "ignicao")
 
     def _formas_monitoradas(self, s: Session, cercas_traccar: list[dict]) -> dict[int, Forma]:
         nossas = {c.geofence_id for c in s.scalars(select(Cerca))}
@@ -268,21 +344,35 @@ class Monitor:
         # 1) O rastreador já respondeu?
         if primeira is not None:
             respostas = await self.traccar.respostas_comando(device_id, primeira.replace(tzinfo=UTC))
-            if respostas:
+            aceitas = [r for r in respostas if tipo != "bloqueio" or not RECUSA.search(r)]
+            if respostas and not aceitas and len(respostas) > self._recusas.get(ciclo_id, (0, agora))[0]:
+                self._recusas[ciclo_id] = (len(respostas), agora)
+                with self.sessoes.begin() as s:
+                    s.get(Ciclo, ciclo_id).resposta = respostas[-1]
+                    self._log(
+                        s,
+                        "comando_recusado",
+                        f"Rastreador ainda não bloqueou, vai tentar de novo: {respostas[-1]}",
+                        device_id,
+                    )
+            if aceitas:
+                self._recusas.pop(ciclo_id, None)
                 with self.sessoes.begin() as s:
                     ciclo = s.get(Ciclo, ciclo_id)
                     ciclo.status = "confirmado"
                     ciclo.fim = agora
-                    ciclo.resposta = respostas[-1]
+                    ciclo.resposta = aceitas[-1]
                     self._log(
                         s,
                         "comando_confirmado",
-                        f"Rastreador confirmou o {nome_cmd} após {ciclo.tentativas} envio(s): {respostas[-1]}",
+                        f"Rastreador confirmou o {nome_cmd} após {ciclo.tentativas} envio(s): {aceitas[-1]}",
                         device_id,
                     )
                 return
 
-        # 2) Passou o prazo?
+        # 2) Passou o prazo? Enquanto o rastreador responde que não pode cortar, o prazo recomeça.
+        if ciclo_id in self._recusas:
+            inicio = max(inicio, self._recusas[ciclo_id][1])
         if agora - inicio >= timedelta(seconds=self.config.janela_tentativas):
             with self.sessoes.begin() as s:
                 ciclo = s.get(Ciclo, ciclo_id)
@@ -366,6 +456,47 @@ class Monitor:
                 # Desbloqueio manual impede novo bloqueio automático até o veículo
                 # voltar para a cerca; bloqueio manual desfaz essa trava.
                 estado.desbloqueio_manual = tipo == "desbloqueio"
+                regra = s.get(RegraIgnicao, device_id)
+                if regra is not None and regra.disparo_em is not None:
+                    regra.disparo_em = None
+                    self._log(
+                        s,
+                        "ciclo_cancelado",
+                        f"Contagem da ignição cancelada: operador pediu {tipo}",
+                        device_id,
+                        usuario,
+                    )
                 self._abrir_ciclo(s, device_id, tipo, usuario)
                 self._log(s, f"{tipo}_solicitado", f"{tipo.capitalize()} solicitado pelo operador", device_id, usuario)
             await self._processar_ciclos(somente_device=device_id)
+
+    async def definir_regra_ignicao(self, device_id: int, atraso_s: int | None, usuario: str) -> None:
+        """Liga (ou muda) a regra de ignição do veículo; `None` desliga."""
+        async with self._trava:
+            if device_id not in await self.consultar([device_id]):
+                raise TraccarErro(f"Veículo {device_id} não encontrado no Traccar")
+            with self.sessoes.begin() as s:
+                regra = s.get(RegraIgnicao, device_id)
+                if atraso_s is None:
+                    if regra is None:
+                        return
+                    s.delete(regra)
+                    ciclo = self._ciclo_ativo(s, device_id)
+                    if ciclo is not None and ciclo.solicitado_por == "ignicao":
+                        ciclo.status = "cancelado"
+                        ciclo.fim = self.relogio()
+                        self._log(s, "ciclo_cancelado", "Bloqueio cancelado: regra desligada", device_id, usuario)
+                    self._log(s, "regra_ignicao", "Bloqueio por ignição desligado", device_id, usuario)
+                    return
+                if regra is None:
+                    # Começa sem estado: a primeira leitura não dispara, mesmo com a ignição já ligada.
+                    s.add(
+                        RegraIgnicao(
+                            device_id=device_id, atraso_s=atraso_s, criada_em=self.relogio(), criada_por=usuario
+                        )
+                    )
+                else:
+                    regra.atraso_s = atraso_s
+                self._log(
+                    s, "regra_ignicao", f"Bloqueio {atraso_s} s após ligar a ignição: ativado", device_id, usuario
+                )

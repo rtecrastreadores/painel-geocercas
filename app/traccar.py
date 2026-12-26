@@ -100,6 +100,15 @@ class Traccar:
             raise TraccarErro(f"Comando {tipo}: {r.status_code} {r.text[:200]}")
         return r.status_code
 
+    async def ignicoes_ligadas(self, device_id: int, desde: datetime) -> list[dict]:
+        """Eventos `ignitionOn` desde `desde`: pega até um toque rápido entre duas verificações."""
+        return await self._get(
+            "/reports/events",
+            type="ignitionOn",
+            deviceId=device_id,
+            **{"from": iso_traccar(desde), "to": iso_traccar(datetime.now(UTC))},
+        )
+
     async def respostas_comando(self, device_id: int, desde: datetime) -> list[str]:
         """Respostas do rastreador a comandos recebidas desde `desde`.
 

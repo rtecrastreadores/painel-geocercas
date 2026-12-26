@@ -20,6 +20,8 @@ Faz parte da minha plataforma de rastreamento personalizada, junto com o app mob
 | **10 min** sem resposta | Ciclo **falhou** e aparece um alerta vermelho no painel |
 | Ciclo falhou e o veículo volta a ficar online ainda fora | Abre um novo ciclo de 10 min |
 | Veículo volta para dentro da geocerca | Cancela o bloqueio em andamento |
+| **Bloqueio por ignição** ligado no veículo e a ignição (ou um botão na entrada ACC) aciona | Conta o tempo escolhido (padrão **30 s**) e abre um ciclo de bloqueio |
+| Rastreador **recusa** o corte (em movimento ou sem GPS) | Registra a recusa e reenvia a cada 30 s até ele aceitar |
 | Operador pede **desbloqueio** | Sempre atendido, mesmo fora da cerca: cancela o bloqueio, envia `engineResume` com as mesmas regras e não bloqueia de novo até o veículo voltar para dentro e sair outra vez |
 
 Toda ação fica no **log com data e hora**: saídas e entradas, cada comando enviado, confirmações, falhas e quem pediu desbloqueio. O log pode ser filtrado por veículo e exportado em CSV.
@@ -27,6 +29,8 @@ Toda ação fica no **log com data e hora**: saídas e entradas, cada comando en
 Proteções:
 - A primeira leitura de um veículo recém-vinculado só define se ele está dentro ou fora, sem bloquear.
 - Posições sem GPS válido (ou 0,0) são ignoradas, para não parecer uma saída falsa.
+
+> **Atenção:** o painel envia o bloqueio em qualquer velocidade. Quem impede o corte com o veículo andando é o rastreador. Antes de ativar qualquer bloqueio automático, teste em local seguro se o equipamento espera o veículo parar.
 
 ## Arquitetura
 

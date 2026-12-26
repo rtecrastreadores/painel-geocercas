@@ -15,6 +15,9 @@ const NOMES_EVENTO = {
   ciclo_reiniciado: "Ciclo reiniciado",
   desbloqueio_solicitado: "Desbloqueio manual",
   bloqueio_solicitado: "Bloqueio manual",
+  ignicao_ligada: "Ignição ligada",
+  regra_ignicao: "Regra de ignição",
+  comando_recusado: "Rastreador recusou",
   cerca_criada: "Geocerca criada",
   cerca_alterada: "Geocerca alterada",
   cerca_apagada: "Geocerca apagada",
@@ -158,6 +161,11 @@ function selosVeiculo(v) {
   if (v.monitorado && v.dentro !== null) {
     html += v.dentro ? '<span class="selo dentro">na geocerca</span>' : '<span class="selo fora">fora da geocerca</span>';
   }
+  if (v.regra_ignicao) {
+    html += v.regra_ignicao.disparo_em
+      ? `<span class="selo ciclo">bloqueia às ${esc(new Date(v.regra_ignicao.disparo_em).toLocaleTimeString("pt-BR", { timeZone: FUSO }))}</span>`
+      : `<span class="selo dentro">ignição: bloqueia em ${v.regra_ignicao.atraso_s} s</span>`;
+  }
   if (v.ciclo) html += `<span class="selo ciclo">${esc(v.ciclo.tipo)}: ${v.ciclo.tentativas} envio(s)</span>`;
   return html;
 }
@@ -168,9 +176,35 @@ function popupVeiculo(v) {
     <strong>${esc(v.nome)}</strong><br>
     ${selosVeiculo(v)}<br>
     <span class="sutil">${v.velocidade_kmh ?? 0} km/h · ${esc(dataHora(v.ultima_atualizacao))}</span><br><br>
-    ${BOTOES_COMANDO}`;
+    ${BOTOES_COMANDO}<br><br>
+    <button data-acao="ignicao">${v.regra_ignicao ? "Desligar bloqueio por ignição" : "Bloquear ao ligar a ignição"}</button>`;
   ligarComandos(div, v);
+  div.querySelector('[data-acao="ignicao"]').addEventListener("click", () => alternarRegraIgnicao(v));
   return div;
+}
+
+async function alternarRegraIgnicao(v) {
+  const caminho = `/api/veiculos/${v.id}/regra-ignicao`;
+  try {
+    if (v.regra_ignicao) {
+      if (!confirm(`Desligar o bloqueio por ignição de ${v.nome}?`)) return;
+      await api(caminho, { method: "DELETE" });
+    } else {
+      const resposta = prompt(
+        `Bloquear ${v.nome} quantos segundos depois de a ignição ligar? (10 a 600)\n\n` +
+          "ATENÇÃO: o comando sai em qualquer velocidade. Só ative depois de testar, em local seguro, que o rastreador espera o veículo parar.",
+        "30"
+      );
+      if (resposta === null) return;
+      const atraso_s = Number(resposta);
+      if (!Number.isInteger(atraso_s) || atraso_s < 10 || atraso_s > 600) return alert("Digite um número de 10 a 600.");
+      await api(caminho, { method: "PUT", body: JSON.stringify({ atraso_s }) });
+    }
+    mapa.closePopup();
+    await atualizar();
+  } catch (e) {
+    alert(e.message);
+  }
 }
 
 const BOTOES_COMANDO = `<button data-acao="bloquear" class="bloquear">Bloquear</button>
@@ -263,8 +297,8 @@ async function buscarFrota() {
 function desenharListaVeiculos() {
   const lista = $("#lista-veiculos");
   lista.innerHTML = "";
-  const ordenados = estado.veiculos.filter((v) => v.monitorado || v.ciclo).sort((a, b) => String(a.nome).localeCompare(b.nome));
-  if (!ordenados.length) lista.innerHTML = '<li class="sutil">Nenhum veículo em geocerca ainda.</li>';
+  const ordenados = estado.veiculos.filter((v) => v.monitorado || v.ciclo || v.regra_ignicao).sort((a, b) => String(a.nome).localeCompare(b.nome));
+  if (!ordenados.length) lista.innerHTML = '<li class="sutil">Nenhum veículo monitorado ainda.</li>';
   for (const v of ordenados) {
     const li = document.createElement("li");
     li.innerHTML = `

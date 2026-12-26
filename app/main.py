@@ -15,7 +15,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from . import config as cfg
 from .geo import Circulo, circulo_wkt, ler_area, poligono_wkt
-from .models import Cerca, Ciclo, EstadoVeiculo, Log, Vinculo, criar_sessoes
+from .models import Cerca, Ciclo, EstadoVeiculo, Log, RegraIgnicao, Vinculo, criar_sessoes
 from .monitor import Monitor, agora_utc
 from .traccar import Traccar, TraccarErro
 
@@ -156,9 +156,10 @@ def criar_app(
             estados = {e.device_id: e for e in s.scalars(select(EstadoVeiculo))}
             ativos = {c.device_id: c for c in s.scalars(select(Ciclo).where(Ciclo.status == "ativo"))}
             monitorados = {v.device_id for v in s.scalars(select(Vinculo))}
+            regras = {r.device_id: r for r in s.scalars(select(RegraIgnicao))}
         extras = {int(x) for x in ids.split(",") if x.strip().isdigit()}
         try:
-            atual = await monitor.consultar(sorted(monitorados | set(ativos) | extras))
+            atual = await monitor.consultar(sorted(monitorados | set(ativos) | set(regras) | extras))
         except TraccarErro as e:
             raise HTTPException(502, str(e)) from e
         saida = []
@@ -166,6 +167,7 @@ def criar_app(
             d, p = item["dispositivo"], item["posicao"]
             e = estados.get(d["id"])
             c = ativos.get(d["id"])
+            r = regras.get(d["id"])
             saida.append(
                 {
                     "id": d["id"],
@@ -179,6 +181,7 @@ def criar_app(
                     "monitorado": d["id"] in monitorados,
                     "dentro": e.dentro if e else None,
                     "desbloqueio_manual": e.desbloqueio_manual if e else False,
+                    "regra_ignicao": {"atraso_s": r.atraso_s, "disparo_em": iso(r.disparo_em)} if r else None,
                     "ciclo": ({"tipo": c.tipo, "tentativas": c.tentativas, "inicio": iso(c.inicio)} if c else None),
                 }
             )
@@ -196,6 +199,25 @@ def criar_app(
     async def desbloquear(device_id: int, usuario: str = Depends(usuario_atual)):
         try:
             await monitor.solicitar_desbloqueio(device_id, usuario)
+        except TraccarErro as e:
+            raise HTTPException(502, str(e)) from e
+        return {"ok": True}
+
+    class NovaRegraIgnicao(BaseModel):
+        atraso_s: int = Field(default=30, ge=10, le=600)
+
+    @app.put("/api/veiculos/{device_id}/regra-ignicao")
+    async def ligar_regra_ignicao(device_id: int, dados: NovaRegraIgnicao, usuario: str = Depends(usuario_atual)):
+        try:
+            await monitor.definir_regra_ignicao(device_id, dados.atraso_s, usuario)
+        except TraccarErro as e:
+            raise HTTPException(502, str(e)) from e
+        return {"ok": True}
+
+    @app.delete("/api/veiculos/{device_id}/regra-ignicao")
+    async def desligar_regra_ignicao(device_id: int, usuario: str = Depends(usuario_atual)):
+        try:
+            await monitor.definir_regra_ignicao(device_id, None, usuario)
         except TraccarErro as e:
             raise HTTPException(502, str(e)) from e
         return {"ok": True}

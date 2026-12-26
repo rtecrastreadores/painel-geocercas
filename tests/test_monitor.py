@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from app.config import Config
 from app.geo import circulo_wkt
-from app.models import Cerca, Ciclo, Log, Vinculo, criar_sessoes
+from app.models import Cerca, Ciclo, Log, RegraIgnicao, Vinculo, criar_sessoes
 from app.monitor import Monitor
 
 DENTRO = (-23.550, -46.630)
@@ -23,6 +23,9 @@ class TraccarFalso:
         self.status = "online"
         self.pos = DENTRO
         self.valid = True
+        self.ignicao = False
+        self.velocidade = 0
+        self.eventos: list[dict] = []
         self.enviados: list[tuple[datetime, int, str]] = []
         self.respostas: list[tuple[datetime, str]] = []
 
@@ -37,7 +40,8 @@ class TraccarFalso:
 
     async def posicoes(self, position_ids):
         lat, lon = self.pos
-        p = {"id": 500, "deviceId": CARRO, "latitude": lat, "longitude": lon, "valid": self.valid, "speed": 0}
+        p = {"id": 500, "deviceId": CARRO, "latitude": lat, "longitude": lon, "valid": self.valid}
+        p |= {"speed": self.velocidade, "attributes": {"ignition": self.ignicao}}
         return [p] if 500 in position_ids else []
 
     async def cercas(self):
@@ -46,6 +50,14 @@ class TraccarFalso:
     async def enviar_comando(self, device_id, tipo):
         self.enviados.append((self.relogio(), device_id, tipo))
         return 200
+
+    async def ignicoes_ligadas(self, device_id, desde):
+        return self.eventos
+
+    def ligar_ignicao(self):
+        self.ignicao = True
+        quando = self.relogio().strftime("%Y-%m-%dT%H:%M:%S.000+0000")
+        self.eventos.append({"id": len(self.eventos) + 1, "eventTime": quando})
 
     async def respostas_comando(self, device_id, desde):
         desde = desde.replace(tzinfo=None)
@@ -292,3 +304,123 @@ def test_bloqueio_manual_cancela_desbloqueio_pendente(cenario):
     desbloqueio, bloqueio = ciclos(sessoes)
     assert desbloqueio.status == "cancelado"
     assert bloqueio.tipo == "bloqueio" and bloqueio.status == "ativo"
+
+
+# ---------- bloqueio por ignição ----------
+
+
+@pytest.fixture
+def com_regra(cenario):
+    monitor, _traccar, _relogio, _sessoes = cenario
+    asyncio.run(monitor.definir_regra_ignicao(CARRO, 30, "op"))
+    tick(monitor)  # primeira leitura, ignição desligada
+    return cenario
+
+
+def test_ignicao_bloqueia_apos_30s_em_qualquer_velocidade(com_regra):
+    monitor, traccar, relogio, sessoes = com_regra
+    traccar.velocidade = 40
+    traccar.ligar_ignicao()
+    tick(monitor)
+    relogio.avancar(20)
+    tick(monitor)
+    assert bloqueios(traccar) == []
+    relogio.avancar(10)
+    tick(monitor)
+    assert len(bloqueios(traccar)) == 1
+    assert ciclos(sessoes)[0].solicitado_por == "ignicao"
+
+
+def test_toque_rapido_entre_duas_verificacoes_conta(com_regra):
+    monitor, traccar, relogio, _sessoes = com_regra
+    traccar.ligar_ignicao()
+    traccar.ignicao = False  # soltou antes da próxima verificação
+    relogio.avancar(10)
+    tick(monitor)
+    relogio.avancar(20)
+    tick(monitor)
+    assert len(bloqueios(traccar)) == 1
+
+
+def test_sem_eventos_usa_a_ignicao_da_posicao(com_regra):
+    monitor, traccar, relogio, _sessoes = com_regra
+    traccar.ignicao = True
+    tick(monitor)
+    relogio.avancar(30)
+    tick(monitor)
+    assert len(bloqueios(traccar)) == 1
+
+
+def test_ignicao_ja_ligada_ao_ativar_nao_dispara(cenario):
+    monitor, traccar, relogio, _sessoes = cenario
+    traccar.ligar_ignicao()
+    asyncio.run(monitor.definir_regra_ignicao(CARRO, 30, "op"))
+    for _ in range(5):
+        tick(monitor)
+        relogio.avancar(30)
+    assert traccar.enviados == []
+
+
+def test_sem_regra_a_ignicao_nao_faz_nada(cenario):
+    monitor, traccar, relogio, _sessoes = cenario
+    tick(monitor)
+    traccar.ligar_ignicao()
+    for _ in range(5):
+        tick(monitor)
+        relogio.avancar(30)
+    assert traccar.enviados == []
+
+
+def test_recusa_por_velocidade_insiste_ate_o_carro_parar(com_regra):
+    monitor, traccar, relogio, sessoes = com_regra
+    traccar.ligar_ignicao()
+    tick(monitor)
+    relogio.avancar(30)
+    tick(monitor)
+    # Anda 20 min: mais que o prazo de 10 min, mas o rastreador segue respondendo.
+    for _ in range(40):
+        relogio.avancar(1)
+        traccar.responder("DYD=Speed Limit, Speed 40km/h")
+        relogio.avancar(29)
+        tick(monitor)
+    assert ciclos(sessoes)[0].status == "ativo"
+    assert "comando_recusado" in tipos_log(sessoes)
+    traccar.responder("Cut off the fuel supply: Success! Speed:0 Km/h")
+    relogio.avancar(10)
+    tick(monitor)
+    [ciclo] = ciclos(sessoes)
+    assert ciclo.status == "confirmado" and "Success" in ciclo.resposta
+
+
+def test_desbloqueio_cancela_a_contagem_e_nao_rebloqueia(com_regra):
+    monitor, traccar, relogio, sessoes = com_regra
+    traccar.ligar_ignicao()
+    tick(monitor)
+    asyncio.run(monitor.solicitar_desbloqueio(CARRO, "op"))
+    for _ in range(4):
+        relogio.avancar(30)
+        tick(monitor)
+    assert bloqueios(traccar) == []
+    # Novo acionamento volta a valer.
+    traccar.ignicao = False
+    tick(monitor)
+    traccar.ligar_ignicao()
+    tick(monitor)
+    relogio.avancar(30)
+    tick(monitor)
+    assert len(bloqueios(traccar)) == 1
+
+
+def test_desligar_a_regra_cancela_o_bloqueio(com_regra):
+    monitor, traccar, relogio, sessoes = com_regra
+    traccar.ligar_ignicao()
+    tick(monitor)
+    relogio.avancar(30)
+    tick(monitor)
+    asyncio.run(monitor.definir_regra_ignicao(CARRO, None, "op"))
+    relogio.avancar(30)
+    tick(monitor)
+    assert ciclos(sessoes)[0].status == "cancelado"
+    assert len(bloqueios(traccar)) == 1
+    with sessoes() as s:
+        assert s.get(RegraIgnicao, CARRO) is None

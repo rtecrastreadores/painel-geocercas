@@ -53,6 +53,21 @@ class EstadoVeiculo(Base):
     desbloqueio_manual: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+class RegraIgnicao(Base):
+    """Bloqueia o veículo alguns segundos depois de a ignição ligar."""
+
+    __tablename__ = "regras_ignicao"
+    device_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    atraso_s: Mapped[int] = mapped_column(Integer, default=30)
+    # None = ainda não sabemos (primeira leitura não dispara bloqueio)
+    ignicao: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    ultimo_evento: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Contagem em andamento: hora em que o bloqueio será enviado.
+    disparo_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    criada_em: Mapped[datetime] = mapped_column(DateTime)
+    criada_por: Mapped[str] = mapped_column(String(200))
+
+
 class Ciclo(Base):
     """Uma sequência de tentativas de um comando (até a confirmação ou o prazo)."""
 
@@ -81,6 +96,7 @@ class Log(Base):
     veiculo: Mapped[str] = mapped_column(String(200), default="")
     # saida_cerca | entrada_cerca | comando_enviado | aguardando_online |
     # comando_confirmado | comando_falhou | ciclo_cancelado | ciclo_reiniciado |
+    # comando_recusado | ignicao_ligada | regra_ignicao |
     # desbloqueio_solicitado | cerca_criada | cerca_apagada | erro
     tipo: Mapped[str] = mapped_column(String(40), index=True)
     detalhe: Mapped[str] = mapped_column(Text, default="")

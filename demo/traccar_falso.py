@@ -51,6 +51,8 @@ VEICULOS = {
 CERCAS: dict[int, dict] = {}
 ENVIOS: dict[int, int] = {}
 RESPOSTAS: list[dict] = []
+IGNICAO: dict[int, bool] = {}
+EVENTOS: list[dict] = []
 
 
 def agora_iso() -> str:
@@ -70,7 +72,7 @@ def posicao(device_id: int) -> dict:
         "speed": 25 if v["move"] else 0,
         "valid": True,
         "fixTime": agora_iso(),
-        "attributes": {},
+        "attributes": {"ignition": IGNICAO.get(device_id, False)},
     }
 
 
@@ -161,5 +163,14 @@ async def comando(dados: dict):
 
 
 @app.get("/api/reports/events")
-async def eventos():
-    return []
+async def eventos(type: str = "", deviceId: int = 0):
+    return [e for e in EVENTOS if e["type"] == type and e["deviceId"] == deviceId]
+
+
+@app.post("/demo/ignicao/{device_id}/{ligada}")
+async def ignicao(device_id: int, ligada: bool):
+    """Simula o fio de ignição: POST /demo/ignicao/1/true"""
+    if ligada and not IGNICAO.get(device_id):
+        EVENTOS.append({"id": next(_ids), "type": "ignitionOn", "deviceId": device_id, "eventTime": agora_iso()})
+    IGNICAO[device_id] = ligada
+    return {"ok": True}
