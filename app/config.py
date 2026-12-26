@@ -18,6 +18,7 @@ class Config:
     janela_tentativas: int = 600  # 10 minutos de tentativas por ciclo
     comando_bloqueio: str = "engineStop"
     comando_desbloqueio: str = "engineResume"
+    cookie_seguro: bool = False  # True quando o painel é publicado com HTTPS
 
 
 def _obrigatoria(nome: str) -> str:
@@ -41,4 +42,5 @@ def carregar() -> Config:
         janela_tentativas=int(os.environ.get("JANELA_TENTATIVAS", Config.janela_tentativas)),
         comando_bloqueio=os.environ.get("COMANDO_BLOQUEIO", Config.comando_bloqueio),
         comando_desbloqueio=os.environ.get("COMANDO_DESBLOQUEIO", Config.comando_desbloqueio),
+        cookie_seguro=os.environ.get("COOKIE_SEGURO", "0").strip() == "1",
     )

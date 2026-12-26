@@ -74,9 +74,18 @@ O painel escuta só em `127.0.0.1:8000`. Para acessar de fora, publique pelo Ngi
 location / {
     proxy_pass http://127.0.0.1:8000;
     proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
 }
 ```
+
+Se o servidor usa Apache, o script abaixo cria o site, emite o certificado e não altera os sites existentes:
+
+```bash
+sudo ./deploy/instalar-apache.sh painel.suaempresa.com.br
+```
+
+Com HTTPS, use `COOKIE_SEGURO=1` no `.env`. O login recusa novas tentativas por 15 minutos depois de 5 senhas erradas do mesmo IP; por isso o proxy precisa enviar o `X-Forwarded-For` (o Apache e o Nginx de exemplo já enviam).
 
 Saúde do serviço: `GET /healthz`, também usado pelo `HEALTHCHECK` do container.
 

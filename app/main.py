@@ -15,6 +15,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from . import config as cfg
 from .geo import Circulo, circulo_wkt, ler_area, poligono_wkt
+from .limite import LimiteLogin, ip_cliente
 from .models import Cerca, Ciclo, EstadoVeiculo, Log, RegraIgnicao, Vinculo, criar_sessoes
 from .monitor import Monitor, agora_utc
 from .traccar import Traccar, TraccarErro
@@ -48,14 +49,16 @@ def criar_app(
             tarefa.cancel()
         await traccar.fechar()
 
-    app = FastAPI(title="Painel de Geocercas", lifespan=ciclo_de_vida)
+    app = FastAPI(
+        title="Painel de Geocercas", lifespan=ciclo_de_vida, docs_url=None, redoc_url=None, openapi_url=None
+    )
     app.add_middleware(
         SessionMiddleware,
         secret_key=config.segredo_sessao,
         session_cookie="painel_sessao",
         max_age=12 * 3600,
         same_site="strict",
-        https_only=False,
+        https_only=config.cookie_seguro,
     )
     app.state.monitor = monitor
     app.state.sessoes = sessoes
@@ -72,14 +75,22 @@ def criar_app(
         email: str
         senha: str
 
+    limite = LimiteLogin()
+
     @app.post("/api/login")
     async def login(dados: Login, request: Request):
+        ip = ip_cliente(request.headers.get("x-forwarded-for"), request.client.host if request.client else None)
+        if limite.bloqueado(ip):
+            raise HTTPException(429, "Muitas tentativas. Espere 15 minutos.")
+        # Conta antes de consultar: tentativas simultâneas também entram no limite.
+        limite.falhou(ip)
         usuario = await traccar.autenticar_usuario(dados.email, dados.senha)
         if usuario is None:
             raise HTTPException(401, "E-mail ou senha inválidos")
         email = (usuario.get("email") or dados.email).lower()
         if not (usuario.get("administrator") or email in config.usuarios_painel):
             raise HTTPException(403, "Usuário sem permissão para o painel")
+        limite.acertou(ip)
         request.session["usuario"] = email
         return {"usuario": email}
 
